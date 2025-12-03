@@ -1,11 +1,624 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <title>PEOPLEDRAW</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>人類圖日記</title>
+    
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="theme-color" content="#fdfbf7">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/3653/3653833.png"> 
+    
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        macaron: {
+                            bg: '#fdfbf7',       
+                            card: '#ffffff',     
+                            text: '#4a4a4a',     
+                            subtext: '#888888',  
+                            accent: '#8b5cf6',
+                            blue: '#dbeafe',
+                            green: '#dcfce7',
+                            yellow: '#fef9c3',
+                            pink: '#ffe4e6',
+                            purple: '#f3e8ff',
+                        }
+                    },
+                    boxShadow: {
+                        'soft': '0 4px 20px -2px rgba(0, 0, 0, 0.05)',
+                    },
+                    animation: {
+                        'slideUp': 'slideUp 0.3s ease-out forwards',
+                        'fadeIn': 'fadeIn 0.3s ease-out forwards',
+                    },
+                    keyframes: {
+                        slideUp: {
+                            '0%': { opacity: '0', transform: 'translateY(10px)' },
+                            '100%': { opacity: '1', transform: 'translateY(0)' },
+                        },
+                        fadeIn: {
+                            '0%': { opacity: '0' },
+                            '100%': { opacity: '1' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #fdfbf7; color: #4a4a4a; -webkit-tap-highlight-color: transparent; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        .modal-enter { animation: slideUpModal 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes slideUpModal { from { transform: translateY(100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        .prose-ai { font-size: 0.95rem; line-height: 1.6; color: #555; }
+        .prose-ai strong { color: #8b5cf6; font-weight: 600; }
+        .prose-ai ul { list-style-type: disc; padding-left: 1.2em; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
 </head>
 <body>
-    <h1>PEOPLEDRAW 網站正在運作 🎉</h1>
-    <p>你已經成功啟用 GitHub Pages 了！</p>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // --- Gemini API ---
+        const callGemini = async (prompt) => {
+            const apiKey = ""; 
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                });
+                if (!response.ok) throw new Error('Error');
+                const data = await response.json();
+                return data.candidates?.[0]?.content?.parts?.[0]?.text || "無法取得回應。";
+            } catch (error) {
+                console.error(error);
+                return "AI 目前忙線中，請稍後重試。";
+            }
+        };
+
+        // --- 資料庫 (變數名稱已修正為 FULL_GATES) ---
+        const FULL_GATES = [
+            { id: 1, name: "創意", center: "G中心", hex: "乾", theme: "自我表達", desc: "最強大的陽性能量，代表純粹的創造力。這股能量需要獨處來醞釀，且需要被導引才能落實。" },
+            { id: 2, name: "方向", center: "G中心", hex: "坤", theme: "接納與指引", desc: "最強大的陰性能量，代表大地的包容。這是關於找到人生方向的能量，像是指南針一樣。" },
+            { id: 3, name: "秩序", center: "薦骨中心", hex: "屯", theme: "混亂中的創新", desc: "關於突變的能量。在新的秩序建立之前，必須先經歷混亂。這是一股想要打破現狀的衝動。" },
+            { id: 4, name: "公式化", center: "邏輯中心", hex: "蒙", theme: "尋找邏輯答案", desc: "這是一股想要解決問題的邏輯壓力。對於未知感到焦慮，總是試圖為每件事找到一個合理的解釋。" },
+            { id: 5, name: "固定節奏", center: "薦骨中心", hex: "需", theme: "等待與儀式", desc: "與自然生物節奏同步的能量。這股能量教導我們要有耐心，建立固定的生活儀式。" },
+            { id: 6, name: "摩擦", center: "情緒中心", hex: "訟", theme: "衝突與外交", desc: "透過摩擦來控制親密關係的進度。這是一個守門員，決定誰可以進入你的私密圈。" },
+            { id: 7, name: "自我角色", center: "G中心", hex: "師", theme: "群體的領導", desc: "這是一股邏輯性的領導能量。你天生知道如何引導群體走向未來，但你需要被邀請。" },
+            { id: 8, name: "貢獻", center: "喉嚨中心", hex: "比", theme: "獨特的展現", desc: "這股能量渴望以獨特的方式做出貢獻。你像是個經紀人，能夠看見他人的才華並將其推廣。" },
+            { id: 9, name: "專注", center: "薦骨中心", hex: "小畜", theme: "細節的能量", desc: "這是關於專注於微小細節的能力。如果沒有這股能量，邏輯的大局觀就無法被具體落實。" },
+            { id: 10, name: "行為", center: "G中心", hex: "履", theme: "愛自己", desc: "關於自我行為與愛自己的閘門。當你活出真實的自己，無需刻意教導，自然成為榜樣。" },
+            { id: 11, name: "想法", center: "邏輯中心", hex: "泰", theme: "概念的流動", desc: "充滿圖像與概念的閘門。這股能量是為了啟發他人，捕捉稍縱即逝的靈感。" },
+            { id: 12, name: "慎重", center: "喉嚨中心", hex: "否", theme: "社交的開放", desc: "這是一個關於社交情緒的閘門。當你心情對的時候，你的表達充滿詩意與感染力。" },
+            { id: 13, name: "聆聽者", center: "G中心", hex: "同人", theme: "紀錄過往", desc: "這是一個關於聆聽秘密的閘門。人們會不由自主地想告訴你他們的故事，你是歷史的守護者。" },
+            { id: 14, name: "強大動力", center: "薦骨中心", hex: "大有", theme: "資源的累積", desc: "這是為了所愛之事工作的能量。代表著財富、資源與技能的累積，必須投身於正確的工作。" },
+            { id: 15, name: "極端", center: "G中心", hex: "謙", theme: "對人類的愛", desc: "擁抱極端韻律的能量。你可能忽快忽慢。接納這種多樣性與不穩定，是對人類的大愛。" },
+            { id: 16, name: "技能", center: "喉嚨中心", hex: "豫", theme: "熱忱與才華", desc: "這是一股渴望展現才華的能量。你需要足夠的熱忱與練習，才能將技巧轉化為藝術。" },
+            { id: 17, name: "意見", center: "邏輯中心", hex: "隨", theme: "組織觀點", desc: "這股能量擅長將視覺影像轉化為邏輯觀點。你總是有意見，但記得，除非被徵詢，否則可能不被珍惜。" },
+            { id: 18, name: "修正", center: "脾中心", hex: "蠱", theme: "追求完美", desc: "這是一股挑剔的能量，天生能看見哪裡「壞掉」了。這是為了修正與改進，讓事物變得完美。" },
+            { id: 19, name: "想要", center: "根部中心", hex: "臨", theme: "需求與資源", desc: "這股能量關於情感與物質的需求。你敏感於群體的需求，渴望親密與資源的交換。" },
+            { id: 20, name: "當下", center: "喉嚨中心", hex: "觀", theme: "現在的覺知", desc: "唯一純粹存在的閘門。這股能量只能在「當下」運作，思考過去或未來都會削弱它。" },
+            { id: 21, name: "獵人", center: "意志力中心", hex: "噬嗑", theme: "控制與管理", desc: "這是一股想要控制資源、掌管金錢與生活的能量。你適合在擁有控制權的環境下工作。" },
+            { id: 22, name: "開放", center: "情緒中心", hex: "賁", theme: "優雅與情感", desc: "這是一股極具魅力的社交能量。當你情緒對的時候，你是最優雅的聆聽者。" },
+            { id: 23, name: "同化", center: "喉嚨中心", hex: "剥", theme: "解釋與表達", desc: "這是「我知道」的閘門。你能將復雜的概念拆解成簡單的語言表達出來。" },
+            { id: 24, name: "合理化", center: "邏輯中心", hex: "復", theme: "反覆思考", desc: "這是一股反覆思考的壓力。你會不斷重播同樣的念頭，直到找到合理的解釋。" },
+            { id: 25, name: "天真", center: "G中心", hex: "无妄", theme: "宇宙無私的愛", desc: "這是一股純真的能量，代表宇宙無條件的愛。即便經歷創傷，依然能保持天真。" },
+            { id: 26, name: "利己主義", center: "意志力中心", hex: "大畜", theme: "累積與推銷", desc: "這是推銷員的閘門。你懂得用最少的力氣換取最大的回報，擅長誇大與行銷。" },
+            { id: 27, name: "滋養", center: "薦骨中心", hex: "頤", theme: "照顧與責任", desc: "這是一股慈悲的能量，驅使你去照顧弱小、滋養他人。但要小心，別為了照顧別人而犧牲自己。" },
+            { id: 28, name: "玩家", center: "脾中心", hex: "大過", theme: "生命的意義", desc: "為了尋找生命意義而不惜冒險的能量。你恐懼生命沒有意義，因此願意挑戰高風險。" },
+            { id: 29, name: "答應", center: "薦骨中心", hex: "坎", theme: "承諾與體驗", desc: "這是一股說「好」的能量。你傾向於答應別人的請求，投入體驗。" },
+            { id: 30, name: "感覺", center: "情緒中心", hex: "離", theme: "渴望體驗的火", desc: "這是一股強烈的情緒渴望。你對生命充滿熱情，但也可能陷入情緒的雲霄飛車。" },
+            { id: 31, name: "影響力", center: "喉嚨中心", hex: "咸", theme: "民主的領導", desc: "這是一股透過語言發揮影響力的能量。你適合透過「我帶領」的方式引導群體。" },
+            { id: 32, name: "連續", center: "脾中心", hex: "恆", theme: "保存與變革", desc: "這是一股關於持久的直覺。你擁有商業嗅覺，知道什麼會成功、什麼會失敗。" },
+            { id: 33, name: "隱私", center: "喉嚨中心", hex: "遯", theme: "反省與沈澱", desc: "這是關於隱私與退隱的閘門。你需要獨處的時間來消化過去的經驗。" },
+            { id: 34, name: "力量", center: "薦骨中心", hex: "大壯", theme: "獨立自主", desc: "人類圖中最強大的力量，代表純粹的生命力。這股能量是為了個體的生存與展現。" },
+            { id: 35, name: "改變", center: "喉嚨中心", hex: "晉", theme: "進展與體驗", desc: "這是一股渴望改變與新體驗的能量。你容易感到無聊，總是在尋找下一個冒險。" },
+            { id: 36, name: "危機", center: "情緒中心", hex: "明夷", theme: "黑暗中的探索", desc: "這是關於在情緒危機中成長的能量。你經常遭遇突如其來的混亂，但這正是成長的時刻。" },
+            { id: 37, name: "友誼", center: "情緒中心", hex: "家人", theme: "家庭與社群", desc: "這是關於家庭與友誼的能量。你重視歸屬感、合約與承諾。你渴望和平的社群關係。" },
+            { id: 38, name: "戰士", center: "根部中心", hex: "睽", theme: "尋找目標", desc: "這是一股為了對抗而存在的能量。你為了找尋生命中有價值的事物而戰，不願意隨波逐流。" },
+            { id: 39, name: "挑釁", center: "根部中心", hex: "蹇", theme: "激發情緒", desc: "這股能量是為了激發他人的情緒。你像個測試者，透過挑釁來確認誰是正確的人。" },
+            { id: 40, name: "孤獨", center: "意志力中心", hex: "解", theme: "付出與界線", desc: "這是關於工作與休息的平衡。你願意為所愛的人付出努力，但也需要絕對的孤獨與休息。" },
+            { id: 41, name: "收縮", center: "根部中心", hex: "損", theme: "幻想與渴望", desc: "這是所有體驗的起始點。你充滿了渴望與幻想，這股壓力驅動你去體驗新的感覺。" },
+            { id: 42, name: "結束", center: "薦骨中心", hex: "益", theme: "成長與完成", desc: "這是一股關於完成週期的能量。一旦開始，你就很難停下來，直到事情結束。" },
+            { id: 43, name: "洞見", center: "邏輯中心", hex: "夬", theme: "突破與頓悟", desc: "這是一股獨特的聽覺能量。你內在有獨特的聲音，不喜歡聽別人的。" },
+            { id: 44, name: "警覺", center: "脾中心", hex: "姤", theme: "模式與嗅覺", desc: "這是一股對過去模式的直覺。你天生能嗅出誰適合合作、誰有潛力。" },
+            { id: 45, name: "聚集", center: "喉嚨中心", hex: "萃", theme: "擁有與統治", desc: "這是國王與皇后的閘門。這股能量關於聚集資源與人才，你天生具有統治者的氣場。" },
+            { id: 46, name: "決心", center: "G中心", hex: "升", theme: "身體與幸運", desc: "這是關於愛護身體的閘門。當你全心全意投入身體的體驗，幸運就會自然降臨。" },
+            { id: 47, name: "領悟", center: "邏輯中心", hex: "困", theme: "困惑與釐清", desc: "這是一股想要理解過去意義的壓力。你會經歷困惑，但這只是過程。" },
+            { id: 48, name: "深度", center: "脾中心", hex: "井", theme: "智慧與技能", desc: "這是關於深度的閘門。你渴望深入鑽研某個領域。你擁有解決問題的深度智慧。" },
+            { id: 49, name: "原則", center: "情緒中心", hex: "革", theme: "革命與拒絕", desc: "這是關於原則的能量。如果對方不符合你的原則，你會果斷拒絕。" },
+            { id: 50, name: "價值", center: "脾中心", hex: "鼎", theme: "守護價值", desc: "這是關於守護律法與價值觀的能量。你像個煮飯的大鼎，負責維護社群的結構與安全。" },
+            { id: 51, name: "衝擊", center: "意志力中心", hex: "震", theme: "喚醒與競爭", desc: "這是一股震撼的能量。你生來就是要去競爭、成為第一。你的行為往往會嚇到別人。" },
+            { id: 52, name: "靜止", center: "根部中心", hex: "艮", theme: "專注與壓力", desc: "這是一股如大山般靜止的能量。你能在大壓力下保持冷靜與專注。" },
+            { id: 53, name: "開始", center: "根部中心", hex: "漸", theme: "開啟新循環", desc: "這是一股關於開始的壓力。你總是在開啟新的事物，但不一定擅長完成。" },
+            { id: 54, name: "野心", center: "根部中心", hex: "歸妹", theme: "驅動與爬升", desc: "這是一股渴望在社會階梯上爬升的能量。你充滿野心，願意努力工作，只為了獲得更好的地位。" },
+            { id: 55, name: "精神", center: "情緒中心", hex: "豐", theme: "豐盛與情緒", desc: "這是關於情緒精神性的閘門。你的情緒波動極大，如同杯子半滿或半空。" },
+            { id: 56, name: "遊說", center: "喉嚨中心", hex: "旅", theme: "說故事的人", desc: "這是一股透過說故事來教學的能量。你不需要證明什麼，只需要分享你的旅程與經驗。" },
+            { id: 57, name: "直覺", center: "脾中心", hex: "巽", theme: "清晰的聽覺", desc: "這是人類圖中最直覺的閘門。你擁有極其敏銳的聽覺，能聽到當下的危險訊號。" },
+            { id: 58, name: "喜悅", center: "根部中心", hex: "兌", theme: "修正與活力", desc: "這是一股對生命的喜悅與活力的壓力。你熱愛挑戰權威、修正錯誤，讓事物更完美。" },
+            { id: 59, name: "性", center: "薦骨中心", hex: "渙", theme: "親密與滲透", desc: "這是關於兩性與繁衍的能量。你有能力打破人與人之間的隔閡，建立親密關係。" },
+            { id: 60, name: "限制", center: "根部中心", hex: "節", theme: "接受限制", desc: "這是關於舊有結構的能量。你必須接受現實的限制與框架，因為只有在限制之下，真正的突變才有可能發生。" },
+            { id: 61, name: "神秘", center: "頭腦中心", hex: "中孚", theme: "內在真理", desc: "這是一股想要解開生命謎團的壓力。你總是想知道「為什麼」。這股壓力引領你探索未知的真理。" },
+            { id: 62, name: "細節", center: "喉嚨中心", hex: "小過", theme: "邏輯表達", desc: "這是一股處理細節的能量。你能將抽象的邏輯概念，轉化為具體的文字與事實。" },
+            { id: 63, name: "懷疑", center: "頭腦中心", hex: "既濟", theme: "邏輯提問", desc: "這是一股懷疑的壓力。你對未來充滿疑問，總是在問「這樣行得通嗎？」。" },
+            { id: 64, name: "困惑", center: "頭腦中心", hex: "未濟", theme: "抽象思維", desc: "這是一股試圖理解過去經驗的壓力。你的腦袋充滿了畫面與片段，試圖拼湊出意義。" }
+        ];
+
+        // 36 通道 (清理重複)
+        const FULL_CHANNELS = [
+            { id: '1-8', name: '靈感通道', sub: '創意典範', g1: 1, g2: 8, color: 'bg-macaron-purple' },
+            { id: '2-14', name: '脈動通道', sub: '掌管鑰匙', g1: 2, g2: 14, color: 'bg-macaron-pink' },
+            { id: '3-60', name: '突變通道', sub: '能量脈動', g1: 3, g2: 60, color: 'bg-macaron-blue' },
+            { id: '4-63', name: '邏輯通道', sub: '思考與懷疑', g1: 4, g2: 63, color: 'bg-macaron-green' },
+            { id: '5-15', name: '韻律通道', sub: '處於流中', g1: 5, g2: 15, color: 'bg-macaron-yellow' },
+            { id: '6-59', name: '親密通道', sub: '人際連結', g1: 6, g2: 59, color: 'bg-macaron-pink' },
+            { id: '7-31', name: '創始者通道', sub: '民主領導', g1: 7, g2: 31, color: 'bg-macaron-purple' },
+            { id: '9-52', name: '專注通道', sub: '能量聚焦', g1: 9, g2: 52, color: 'bg-macaron-blue' },
+            { id: '10-20', name: '覺醒通道', sub: '承諾與行動', g1: 10, g2: 20, color: 'bg-macaron-green' },
+            { id: '10-34', name: '探索通道', sub: '追隨信念', g1: 10, g2: 34, color: 'bg-macaron-yellow' },
+            { id: '10-57', name: '完美形式通道', sub: '求存的藝術', g1: 10, g2: 57, color: 'bg-macaron-pink' },
+            { id: '11-56', name: '好奇通道', sub: '追尋者', g1: 11, g2: 56, color: 'bg-macaron-purple' },
+            { id: '12-22', name: '開放通道', sub: '社交的設計', g1: 12, g2: 22, color: 'bg-macaron-pink' },
+            { id: '13-33', name: '浪子通道', sub: '見證者', g1: 13, g2: 33, color: 'bg-macaron-yellow' },
+            { id: '16-48', name: '才華通道', sub: '波長', g1: 16, g2: 48, color: 'bg-macaron-blue' },
+            { id: '17-62', name: '接受通道', sub: '組織者', g1: 17, g2: 62, color: 'bg-macaron-green' },
+            { id: '18-58', name: '批評通道', sub: '不滿足的設計', g1: 18, g2: 58, color: 'bg-macaron-blue' },
+            { id: '19-49', name: '整合通道', sub: '敏感的設計', g1: 19, g2: 49, color: 'bg-macaron-pink' },
+            { id: '20-34', name: '魅力通道', sub: '忙碌', g1: 20, g2: 34, color: 'bg-macaron-green' },
+            { id: '20-57', name: '腦波通道', sub: '靈光乍現', g1: 20, g2: 57, color: 'bg-macaron-yellow' },
+            { id: '21-45', name: '金錢通道', sub: '唯物主義', g1: 21, g2: 45, color: 'bg-macaron-purple' },
+            { id: '23-43', name: '架構通道', sub: '個體性', g1: 23, g2: 43, color: 'bg-macaron-green' },
+            { id: '24-61', name: '察覺通道', sub: '思想家', g1: 24, g2: 61, color: 'bg-macaron-yellow' },
+            { id: '25-51', name: '發起通道', sub: '需要成為第一', g1: 25, g2: 51, color: 'bg-macaron-pink' },
+            { id: '26-44', name: '投降通道', sub: '傳遞者', g1: 26, g2: 44, color: 'bg-macaron-blue' },
+            { id: '27-50', name: '保存通道', sub: '監護人', g1: 27, g2: 50, color: 'bg-macaron-purple' },
+            { id: '28-38', name: '困頓通道', sub: '頑固', g1: 28, g2: 38, color: 'bg-macaron-blue' },
+            { id: '29-46', name: '發現通道', sub: '成功', g1: 29, g2: 46, color: 'bg-macaron-pink' },
+            { id: '30-41', name: '夢想通道', sub: '專注的感覺', g1: 30, g2: 41, color: 'bg-macaron-pink' },
+            { id: '32-54', name: '轉化通道', sub: '被驅動', g1: 32, g2: 54, color: 'bg-macaron-blue' },
+            { id: '34-57', name: '力量通道', sub: '原型', g1: 34, g2: 57, color: 'bg-macaron-green' },
+            { id: '35-36', name: '無常通道', sub: '萬事通', g1: 35, g2: 36, color: 'bg-macaron-pink' },
+            { id: '37-40', name: '社群通道', sub: '尋求歸屬', g1: 37, g2: 40, color: 'bg-macaron-pink' },
+            { id: '39-55', name: '情緒通道', sub: '多愁善感', g1: 39, g2: 55, color: 'bg-macaron-pink' },
+            { id: '42-53', name: '成熟通道', sub: '平衡發展', g1: 42, g2: 53, color: 'bg-macaron-blue' },
+            { id: '47-64', name: '抽象通道', sub: '腦中活動', g1: 47, g2: 64, color: 'bg-macaron-yellow' }
+        ];
+
+        // --- 百科資料 ---
+        const STRATEGIES = [
+            { type: '顯示者 (Manifestor)', desc: '人生策略：發起。在行動前「告知」，以減少阻力。', icon: 'ph-lightning' },
+            { type: '生產者 (Generator)', desc: '人生策略：等待回應。聽從薦骨的「嗯/嗯嗯」聲音。', icon: 'ph-battery-charging' },
+            { type: '顯示生產者 (MG)', desc: '人生策略：等待回應->告知->行動。多工處理的高手。', icon: 'ph-battery-high' },
+            { type: '投射者 (Projector)', desc: '人生策略：等待被邀請。專注於引導他人而非發起。', icon: 'ph-lighthouse' },
+            { type: '反映者 (Reflector)', desc: '人生策略：等待28天。像月亮一樣反映環境，需要時間做決定。', icon: 'ph-moon' },
+        ];
+
+        const AUTHORITIES = [
+            { name: '情緒權威', desc: '50%的人擁有。不衝動決定，等待情緒週期過後，獲得清晰感。' },
+            { name: '薦骨權威', desc: '相信身體當下的聲音。對於「是/否」的問題有立即反應。' },
+            { name: '直覺權威', desc: '最快速的權威。相信第一秒的直覺，稍縱即逝的警訊或靈感。' },
+            { name: '意志力權威', desc: '問自己「我想要嗎？」。只有發自內心的承諾才能被完成。' },
+            { name: '自我投射權威', desc: '透過「說話」來聽自己的聲音。真理在你的言語中。' },
+            { name: '環境/心智權威', desc: '投射者適用。透過與不同人討論，聽聽自己說了什麼來釐清。' },
+            { name: '月亮權威', desc: '反映者適用。經歷一個月亮週期，感受不同面向後再決定。' },
+        ];
+
+        const CENTERS_INFO = [
+            { name: '頭腦中心 (Head)', desc: '靈感與壓力的來源。定義者有固定思考模式；空白者易受他人想法影響。' },
+            { name: '邏輯中心 (Ajna)', desc: '概念化與處理資訊。定義者有固定信念；空白者思維開放靈活。' },
+            { name: '喉嚨中心 (Throat)', desc: '表達與顯化。所有能量的出口。定義者說話有影響力；空白者易隨波逐流。' },
+            { name: 'G中心 (Identity)', desc: '愛、方向與自我認同。定義者清楚自己是誰；空白者像變色龍適應環境。' },
+            { name: '意志力中心 (Heart)', desc: '意志力與價值。定義者承諾必達；空白者不需證明自己，易有自我價值問題。' },
+            { name: '情緒中心 (Solar Plexus)', desc: '情緒與感受。定義者有情緒週期；空白者易吸收並放大他人情緒。' },
+            { name: '薦骨中心 (Sacral)', desc: '生命力與工作動力。定義者精力充沛；空白者需要適度休息，不知何時喊停。' },
+            { name: '直覺中心 (Spleen)', desc: '生存本能與健康。定義者直覺敏銳；空白者對身體敏感，易緊抓不健康的事物。' },
+            { name: '根部中心 (Root)', desc: '壓力與驅動力。定義者善於處理壓力；空白者易被他人壓力驅動而匆忙。' },
+        ];
+
+        const PROFILES = [
+            { name: '1/3 探究者/烈士', desc: '建立穩固基礎，透過嘗試錯誤來學習。' },
+            { name: '1/4 探究者/機會主義者', desc: '研究知識，並在社交圈中傳播影響力。' },
+            { name: '2/4 隱士/機會主義者', desc: '需要獨處空間，但在被召喚時能在社群發光。' },
+            { name: '2/5 隱士/異端者', desc: '天賦異稟，被他人投射能解決危機的期待。' },
+            { name: '3/5 烈士/異端者', desc: '在混亂中學習，帶來實用的解決方案與變革。' },
+            { name: '3/6 烈士/人生典範', desc: '前半生跌跌撞撞，後半生站在高處成為榜樣。' },
+            { name: '4/6 機會主義者/人生典範', desc: '依靠人際網絡，經歷三階段轉變，最終展現智慧。' },
+            { name: '4/1 機會主義者/探究者', desc: '罕見的橋樑，擁有固定的命運軌跡，不易被改變。' },
+            { name: '5/1 異端者/探究者', desc: '具有普及化的影響力，他人眼中的救世主或將軍。' },
+            { name: '5/2 異端者/隱士', desc: '自我激勵的領導者，需要被正確的人召喚才能發揮。' },
+            { name: '6/2 人生典範/隱士', desc: '超然的觀察者，追求完美，以身作則引領他人。' },
+            { name: '6/3 人生典範/烈士', desc: '永遠在變動中尋找真理，即便在典範階段仍不斷嘗試。' },
+        ];
+
+        // --- 組件 ---
+        
+        // 設定 Modal (含打包下載功能)
+        const SettingsModal = ({ onClose, notes, setNotes, customGates }) => {
+            const fileInputRef = useRef(null);
+
+            // 1. 一般備份 (JSON)
+            const handleExportJson = () => {
+                const data = { notes, customGates };
+                const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data));
+                const a = document.createElement('a');
+                a.href = dataStr; a.download = "hd_journal_backup.json";
+                a.click();
+            };
+
+            // 2. 打包下載 (HTML App) - 核心功能
+            const handleSaveAsApp = () => {
+                const currentData = { notes, customGates };
+                let htmlContent = document.documentElement.outerHTML;
+                const injectionScript = `<script>window.HD_INITIAL_DATA = ${JSON.stringify(currentData)};<\/script>`;
+                
+                if (htmlContent.includes('</head>')) {
+                    htmlContent = htmlContent.replace('</head>', `${injectionScript}</head>`);
+                } else {
+                    htmlContent = injectionScript + htmlContent;
+                }
+
+                const blob = new Blob([htmlContent], {type: "text/html"});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = "我的專屬人類圖日記.html";
+                a.click();
+                URL.revokeObjectURL(url);
+                alert("打包成功！這個 HTML 檔案已經包含了您所有的日記，可以直接在任何設備開啟。");
+            };
+
+            const handleImportClick = () => fileInputRef.current.click();
+            const handleFileChange = (e) => {
+                const fileReader = new FileReader();
+                fileReader.readAsText(e.target.files[0], "UTF-8");
+                fileReader.onload = (e) => {
+                    try {
+                        const data = JSON.parse(e.target.result);
+                        if (confirm("這將覆蓋現有資料，確定嗎？")) {
+                            const newNotes = data.notes || data; 
+                            const newGates = data.customGates || {};
+                            setNotes(newNotes);
+                            localStorage.setItem('hd_notes_v2', JSON.stringify(newNotes));
+                            if (data.customGates) localStorage.setItem('hd_custom_gates', JSON.stringify(newGates));
+                            alert("還原成功");
+                            onClose();
+                            window.location.reload(); 
+                        }
+                    } catch (err) { alert("檔案格式錯誤"); }
+                };
+            };
+
+            return (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={onClose}>
+                    <div className="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl" onClick={e => e.stopPropagation()}>
+                        <h3 className="text-lg font-bold mb-4 flex items-center gap-2"><i className="ph-fill ph-gear"></i> 設定與備份</h3>
+                        <div className="space-y-3">
+                            <button onClick={handleSaveAsApp} className="w-full py-4 bg-gradient-to-r from-macaron-accent to-purple-400 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-90 transition-opacity">
+                                <i className="ph-bold ph-package"></i> 另存為獨立 App (含資料)
+                            </button>
+                            <p className="text-xs text-gray-400 text-center mb-2">下載一個包含所有日記的 HTML 檔，這是最完整的備份方式。</p>
+                            <div className="border-t border-gray-100 my-4"></div>
+                            <button onClick={handleExportJson} className="w-full py-3 bg-macaron-blue/30 text-blue-700 rounded-xl font-bold flex items-center justify-center gap-2"><i className="ph-bold ph-download-simple"></i> 匯出 JSON 資料</button>
+                            <button onClick={handleImportClick} className="w-full py-3 bg-macaron-green/30 text-green-700 rounded-xl font-bold flex items-center justify-center gap-2"><i className="ph-bold ph-upload-simple"></i> 還原 JSON 資料</button>
+                            <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".json" />
+                        </div>
+                        <button onClick={onClose} className="mt-6 w-full py-2 text-gray-500 hover:bg-gray-100 rounded-lg text-sm">關閉</button>
+                    </div>
+                </div>
+            );
+        };
+
+        const ChannelAiAnalysis = ({ channel }) => {
+            const [analysis, setAnalysis] = useState(null);
+            const [loading, setLoading] = useState(false);
+
+            const handleAnalyze = async () => {
+                setLoading(true);
+                const g1 = FULL_GATES.find(g => g.id === channel.g1);
+                const g2 = FULL_GATES.find(g => g.id === channel.g2);
+                
+                const prompt = `你是人類圖專家。請用正體中文分析人類圖的【${channel.id} ${channel.name}】（${channel.sub}）。
+                請具體解釋：
+                1. ${g1.id}號閘門「${g1.name}」與 ${g2.id}號閘門「${g2.name}」如何連結產生化學反應？
+                2. 這條通道的天賦與潛在挑戰是什麼？
+                3. 請給擁有這條通道的人一句生活建議。
+                語氣請溫柔、有啟發性，約 200 字。`;
+
+                const result = await callGemini(prompt);
+                setAnalysis(result);
+                setLoading(false);
+            };
+
+            if (analysis) {
+                return (
+                    <div className="mt-4 p-4 bg-white/80 rounded-xl border border-macaron-accent/20 animate-fadeIn">
+                        <div className="flex justify-between items-center mb-2">
+                            <h4 className="text-sm font-bold text-macaron-accent flex items-center gap-2">
+                                <i className="ph-fill ph-sparkle"></i> 通道綜效解析
+                            </h4>
+                            <button onClick={() => setAnalysis(null)} className="text-gray-400 hover:text-gray-600">
+                                <i className="ph-bold ph-x"></i>
+                            </button>
+                        </div>
+                        <div className="prose-ai text-xs" dangerouslySetInnerHTML={{ __html: marked.parse(analysis) }}></div>
+                    </div>
+                );
+            }
+
+            return (
+                <button 
+                    onClick={handleAnalyze}
+                    disabled={loading}
+                    className="mt-3 w-full py-2 bg-gradient-to-r from-macaron-accent to-purple-400 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 hover:shadow-md transition-all disabled:opacity-70"
+                >
+                    {loading ? <i className="ph ph-spinner animate-spin"></i> : <i className="ph-fill ph-magic-wand"></i>}
+                    {loading ? 'AI 正在連結兩端能量...' : '✨ 解析此通道的能量綜效'}
+                </button>
+            );
+        };
+
+        const AiAssistant = ({ gate, onGenerate }) => {
+            const [loading, setLoading] = useState(false);
+            const [result, setResult] = useState(null);
+            const [customQuery, setCustomQuery] = useState("");
+            const handleAiRequest = async (type) => {
+                setLoading(true); setResult(null);
+                let prompt = "";
+                if (type === 'insight') prompt = `人類圖閘門 ${gate.id}「${gate.name}」的靈性洞見與建議，150字。`;
+                else if (type === 'prompts') prompt = `針對閘門 ${gate.id}「${gate.name}」的三個日記反思問題。`;
+                else if (type === 'custom') { if(!customQuery) return; prompt = `關於閘門 ${gate.id}，回答：${customQuery}。150字。`; }
+                const res = await callGemini(prompt);
+                setResult(res); setLoading(false);
+            };
+            return (
+                <div className="mb-6 bg-white rounded-2xl p-5 border border-purple-50 shadow-soft">
+                    <div className="flex items-center justify-between mb-4"><h4 className="text-sm font-bold text-macaron-text flex items-center gap-2"><i className="ph-fill ph-sparkle text-macaron-accent"></i> AI 導師</h4></div>
+                    <div className="flex gap-2 mb-4"><button onClick={() => handleAiRequest('insight')} className="px-3 py-2 bg-macaron-accent/10 text-macaron-accent text-xs rounded-lg font-bold">深度解析</button><button onClick={() => handleAiRequest('prompts')} className="px-3 py-2 bg-blue-50 text-blue-600 text-xs rounded-lg font-bold">引導提問</button></div>
+                    <div className="flex gap-2 mb-4"><input type="text" placeholder="問問題..." className="flex-1 text-xs border border-gray-200 rounded-lg px-3 py-2" value={customQuery} onChange={e => setCustomQuery(e.target.value)} /><button onClick={() => handleAiRequest('custom')} className="bg-macaron-accent text-white rounded-lg px-3 py-2"><i className="ph-bold ph-paper-plane-right"></i></button></div>
+                    {loading && <div className="text-xs text-gray-400 text-center py-2"><i className="ph ph-spinner animate-spin"></i> 思考中...</div>}
+                    {result && <div className="animate-fadeIn"><div className="prose-ai mb-3 text-sm bg-gray-50/50 p-3 rounded-lg" dangerouslySetInnerHTML={{ __html: marked.parse(result) }}></div><button onClick={() => onGenerate(result)} className="text-xs text-macaron-accent ml-auto flex gap-1 items-center font-bold">加入筆記 <i className="ph-bold ph-plus-circle"></i></button></div>}
+                </div>
+            );
+        };
+
+        const GateDetailModal = ({ gate, onClose, notes, onSave, onEditDesc }) => {
+            const [isEditing, setIsEditing] = useState(false);
+            const [desc, setDesc] = useState(gate.desc);
+
+            const handleDescSave = () => {
+                onEditDesc(gate.id, desc);
+                setIsEditing(false);
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/20 backdrop-blur-sm" onClick={onClose}>
+                    <div className="bg-white w-full sm:w-[500px] h-[90vh] sm:h-auto sm:max-h-[90vh] rounded-t-3xl sm:rounded-3xl p-6 modal-enter flex flex-col shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+                        <div className="flex justify-between items-start mb-6">
+                            <div><div className="flex items-baseline gap-3"><h2 className="text-5xl font-black text-macaron-text/90">{gate.id}</h2><div><div className="text-2xl font-bold text-macaron-accent">{gate.name}</div><div className="text-xs text-gray-400 mt-1">{gate.center} • {gate.hex}卦</div></div></div></div>
+                            <button onClick={onClose} className="p-2 bg-gray-50 rounded-full text-gray-500"><i className="ph-bold ph-x text-lg"></i></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto pr-2">
+                            <div className="bg-purple-50 p-5 rounded-2xl mb-6 relative group">
+                                <h3 className="text-xs font-bold text-macaron-accent uppercase mb-2 flex justify-between">核心主題 <button onClick={() => setIsEditing(!isEditing)} className="text-gray-400 hover:text-macaron-accent"><i className="ph-bold ph-pencil-simple"></i></button></h3>
+                                <p className="text-gray-800 text-base font-medium mb-2">{gate.theme}</p>
+                                {isEditing ? (
+                                    <div className="flex flex-col gap-2">
+                                        <textarea className="w-full bg-white border rounded p-2 text-sm" value={desc} onChange={e => setDesc(e.target.value)} rows={3} />
+                                        <button onClick={handleDescSave} className="bg-macaron-accent text-white px-3 py-1 rounded text-xs self-end">儲存描述</button>
+                                    </div>
+                                ) : (
+                                    <p className="text-sm text-gray-600 leading-relaxed">{desc}</p>
+                                )}
+                            </div>
+                            <AiAssistant gate={gate} onGenerate={(text) => onSave(gate.id, (notes[gate.id]?.content || '') + '\n\n' + text)} />
+                            <div className="flex flex-col"><div className="flex items-center justify-between mb-3"><label className="text-sm font-bold text-gray-700">我的筆記</label><span className="text-xs text-gray-400">{notes[gate.id]?.date ? new Date(notes[gate.id].date).toLocaleDateString() : '未紀錄'}</span></div><textarea className="w-full h-40 bg-gray-50 border border-gray-100 rounded-2xl p-4 text-gray-700 focus:outline-none focus:ring-2 focus:ring-macaron-accent resize-none text-base" placeholder="寫下你的觀察..." value={notes[gate.id]?.content || ''} onChange={(e) => onSave(gate.id, e.target.value)}></textarea></div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const TimelineView = ({ notes, gates, onGateClick }) => {
+            const sortedEntries = useMemo(() => {
+                return Object.entries(notes)
+                    .filter(([_, note]) => note.content && note.content.trim().length > 0)
+                    .map(([id, note]) => ({ id: parseInt(id), ...note, gate: gates.find(g => g.id === parseInt(id)) }))
+                    .sort((a, b) => new Date(b.date) - new Date(a.date));
+            }, [notes, gates]);
+
+            if (sortedEntries.length === 0) return <div className="text-center py-20 text-gray-400">還沒有日記紀錄，去寫一篇吧！</div>;
+
+            return (
+                <div className="max-w-2xl mx-auto pb-24 animate-fadeIn px-2">
+                    <h2 className="text-xl font-bold mb-6 pl-4 border-l-4 border-macaron-accent text-gray-800">我的時光軸</h2>
+                    <div className="space-y-6">
+                        {sortedEntries.map(entry => (
+                            <div key={entry.id} className="relative pl-8 border-l-2 border-gray-100 last:border-0 pb-6 group" onClick={() => onGateClick(entry.gate)}>
+                                <div className="absolute -left-[9px] top-0 w-4 h-4 bg-white border-2 border-macaron-accent rounded-full group-hover:bg-macaron-accent transition-colors"></div>
+                                <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer hover:shadow-md transition-shadow">
+                                    <div className="flex justify-between items-start mb-2">
+                                        <div className="flex items-center gap-2">
+                                            <span className="w-6 h-6 rounded-full bg-gray-100 text-xs font-bold flex items-center justify-center text-gray-600">{entry.id}</span>
+                                            <span className="font-bold text-gray-800 text-sm">{entry.gate?.name}</span>
+                                        </div>
+                                        <span className="text-xs text-gray-400">{new Date(entry.date).toLocaleDateString()}</span>
+                                    </div>
+                                    <p className="text-sm text-gray-600 line-clamp-3 leading-relaxed">{entry.content}</p>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const ChannelView = ({ searchTerm, noteMap, setSelectedGate, mergedGates }) => {
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-w-5xl mx-auto pb-24 animate-fadeIn">
+                   {FULL_CHANNELS.filter(c => !searchTerm || c.id.includes(searchTerm)).map(c => {
+                       const [isExpanded, setIsExpanded] = useState(false);
+                       return (
+                        <div key={c.id} className="bg-white rounded-xl border border-gray-100 shadow-soft overflow-hidden">
+                            <div className={`p-4 cursor-pointer flex justify-between items-center ${c.color} bg-opacity-20`} onClick={() => setIsExpanded(!isExpanded)}>
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-lg font-black text-gray-700">{c.id}</span>
+                                        <span className="text-sm font-bold text-gray-600">{c.name}</span>
+                                    </div>
+                                    <div className="text-xs text-gray-500">{c.sub}</div>
+                                </div>
+                                <i className={`ph-bold ph-caret-down text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`}></i>
+                            </div>
+                            {isExpanded && (
+                                <div className="p-4 bg-gray-50/50 border-t border-gray-100 animate-slideUp">
+                                    <ChannelAiAnalysis channel={c} />
+                                    <div className="flex gap-2 mt-3">
+                                        <button onClick={() => setSelectedGate(mergedGates.find(g=>g.id===c.g1))} className={`flex-1 py-1.5 border rounded-lg text-xs font-bold ${noteMap[c.g1]?'bg-yellow-50 border-yellow-200':'bg-gray-50 border-gray-200'}`}>{c.g1}</button>
+                                        <button onClick={() => setSelectedGate(mergedGates.find(g=>g.id===c.g2))} className={`flex-1 py-1.5 border rounded-lg text-xs font-bold ${noteMap[c.g2]?'bg-yellow-50 border-yellow-200':'bg-gray-50 border-gray-200'}`}>{c.g2}</button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                   )})}
+               </div>
+            );
+        };
+
+        const WikiView = ({ openSettings }) => (
+            <div className="max-w-4xl mx-auto pb-24 animate-fadeIn p-4 space-y-4">
+                {/* 簡單範例，實際會顯示上面定義的資料 */}
+                <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm"><h3 className="font-bold mb-2">策略與權威</h3><p className="text-sm text-gray-500">人類圖的基礎在於回到你的內在權威與人生策略。</p></div>
+                <div className="grid gap-2">{STRATEGIES.map((s,i)=><div key={i} className="bg-white p-3 rounded-lg border text-sm font-bold text-gray-700">{s.type}: <span className="font-normal text-gray-500">{s.desc}</span></div>)}</div>
+            </div>
+        );
+
+        const AiAnalysisView = () => {
+            const [form, setForm] = useState({ date: '', time: '', loc: '' });
+            const [result, setResult] = useState('');
+            const [loading, setLoading] = useState(false);
+            const handleSubmit = async (e) => {
+                e.preventDefault(); setLoading(true);
+                const prompt = `人類圖分析：${form.date} ${form.time} ${form.loc}。推測類型、策略、能量流動、3個生活建議。400字。`;
+                const res = await callGemini(prompt);
+                setResult(res); setLoading(false);
+            };
+            return (
+                <div className="max-w-xl mx-auto pb-24 animate-fadeIn p-4">
+                    <div className="bg-white p-6 rounded-xl border border-purple-100 shadow-lg text-center">
+                        <h2 className="font-bold text-lg mb-2">AI 分析師</h2>
+                        <p className="text-xs text-gray-500 mb-4">輸入出生資料以獲取分析</p>
+                        <form onSubmit={handleSubmit} className="space-y-3">
+                            <input type="date" className="border p-2 rounded w-full" value={form.date} onChange={e=>setForm({...form, date:e.target.value})} />
+                            <input type="time" className="border p-2 rounded w-full" value={form.time} onChange={e=>setForm({...form, time:e.target.value})} />
+                            <button className="bg-macaron-accent text-white w-full py-2 rounded font-bold" disabled={loading}>{loading?'分析中...':'開始'}</button>
+                        </form>
+                        {result && <div className="mt-4 text-left text-sm bg-gray-50 p-4 rounded" dangerouslySetInnerHTML={{ __html: marked.parse(result) }}></div>}
+                    </div>
+                </div>
+            );
+        };
+
+        function App() {
+            const [selectedGate, setSelectedGate] = useState(null);
+            const [notes, setNotes] = useState({});
+            const [customGates, setCustomGates] = useState({});
+            const [view, setView] = useState('channels');
+            const [searchTerm, setSearchTerm] = useState('');
+            const [showSettings, setShowSettings] = useState(false);
+
+            useEffect(() => {
+                if (window.HD_INITIAL_DATA) {
+                    if (window.HD_INITIAL_DATA.notes) setNotes(window.HD_INITIAL_DATA.notes);
+                    if (window.HD_INITIAL_DATA.customGates) setCustomGates(window.HD_INITIAL_DATA.customGates);
+                } else {
+                    const s = localStorage.getItem('hd_notes_v2');
+                    if(s) setNotes(JSON.parse(s));
+                    const cg = localStorage.getItem('hd_custom_gates');
+                    if(cg) setCustomGates(JSON.parse(cg));
+                }
+            }, []);
+
+            const handleSave = (id, content) => { 
+                const u = {...notes, [id]: {content, date: new Date().toISOString()}}; 
+                setNotes(u); 
+                localStorage.setItem('hd_notes_v2', JSON.stringify(u)); 
+            };
+
+            const handleEditDesc = (id, newDesc) => {
+                const u = {...customGates, [id]: newDesc};
+                setCustomGates(u);
+                localStorage.setItem('hd_custom_gates', JSON.stringify(u));
+            };
+
+            const mergedGates = useMemo(() => {
+                return FULL_GATES.map(g => ({
+                    ...g,
+                    desc: customGates[g.id] || g.desc
+                }));
+            }, [customGates]);
+
+            const noteMap = useMemo(() => { const m = {}; mergedGates.forEach(g => m[g.id] = (notes[g.id]?.content?.trim().length > 0)); return m; }, [notes, mergedGates]);
+            const filteredGates = useMemo(() => searchTerm ? mergedGates.filter(g => g.id.toString().includes(searchTerm) || g.name.includes(searchTerm)) : mergedGates, [searchTerm, mergedGates]);
+
+            return (
+                <div className="min-h-screen flex flex-col bg-macaron-bg">
+                    <div className="sticky top-0 z-20 px-4 py-3 flex justify-between items-center bg-macaron-bg/90 backdrop-blur-md border-b border-gray-100 shadow-sm">
+                        <div className="flex items-center gap-2"><div className="w-8 h-8 rounded-full bg-gradient-to-tr from-macaron-accent to-purple-400 flex items-center justify-center text-white font-bold text-xs shadow-md">HD</div><h1 className="font-bold text-lg text-macaron-text">人類圖日記</h1></div>
+                        <button onClick={() => setShowSettings(true)} className="p-2 text-macaron-accent hover:bg-purple-50 rounded-full"><i className="ph-bold ph-gear text-xl"></i></button>
+                    </div>
+
+                    <main className="flex-1 overflow-y-auto p-4">
+                        {(view === 'channels' || view === 'gates') && <div className="relative mb-4 max-w-xl mx-auto"><i className="ph ph-magnifying-glass absolute left-3 top-3 text-gray-400"></i><input type="text" placeholder="搜尋..." className="w-full bg-white border border-gray-100 rounded-xl py-2.5 pl-9 pr-4 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-macaron-accent" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} /></div>}
+
+                        {view === 'channels' && <ChannelView searchTerm={searchTerm} noteMap={noteMap} setSelectedGate={setSelectedGate} mergedGates={mergedGates} />}
+                        
+                        {view === 'gates' && <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pb-24 animate-fadeIn">{filteredGates.map(g => (
+                            <div key={g.id} onClick={() => setSelectedGate(g)} className={`p-3 rounded-xl border cursor-pointer bg-white border-gray-100 shadow-sm hover:shadow-md relative ${noteMap[g.id] ? 'ring-2 ring-macaron-accent/30' : ''}`}>
+                                {noteMap[g.id] && <i className="ph-fill ph-star text-yellow-400 absolute top-2 right-2 text-xs"></i>}
+                                <div className="text-2xl font-black text-gray-700 mb-1">{g.id}</div>
+                                <div className="font-bold text-xs text-macaron-accent truncate">{g.name}</div>
+                                <div className="text-[10px] text-gray-400 mt-1 line-clamp-1">{g.desc}</div>
+                            </div>
+                        ))}</div>}
+
+                        {view === 'timeline' && <TimelineView notes={notes} gates={mergedGates} onGateClick={setSelectedGate} />}
+                        {view === 'wiki' && <WikiView openSettings={() => setShowSettings(true)} />}
+                        {view === 'analysis' && <AiAnalysisView />}
+                    </main>
+
+                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 px-4 py-2 flex justify-around items-center z-40 pb-safe shadow-[0_-4px_20px_rgba(0,0,0,0.03)]">
+                        {['channels', 'gates', 'timeline', 'wiki', 'analysis'].map(v => (
+                            <button key={v} onClick={() => {setView(v); setSearchTerm(''); window.scrollTo(0,0);}} className={`flex flex-col items-center gap-1 p-2 ${view === v ? 'text-macaron-accent' : 'text-gray-400'}`}>
+                                <i className={`ph-fill ${v==='channels'?'ph-bezier-curve':v==='gates'?'ph-squares-four':v==='timeline'?'ph-clock-counter-clockwise':v==='wiki'?'ph-book-open-text':'ph-magic-wand'} text-2xl`}></i>
+                                <span className="text-[10px] font-bold">{v==='channels'?'通道':v==='gates'?'閘門':v==='timeline'?'時光':v==='wiki'?'百科':'分析'}</span>
+                            </button>
+                        ))}
+                    </div>
+
+                    {selectedGate && <GateDetailModal gate={selectedGate} notes={notes} onClose={() => setSelectedGate(null)} onSave={handleSave} onEditDesc={handleEditDesc} />}
+                    {showSettings && <SettingsModal onClose={() => setShowSettings(false)} notes={notes} setNotes={setNotes} customGates={customGates} />}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
 </body>
 </html>
